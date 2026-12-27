@@ -2967,21 +2967,23 @@ class haview():
             im.fitsimage.redraw()
         # mark R17 in halpha image
         
+    def clear_mask_panel(self):
+        self.maskcutout.fitsimage.clear()
+        self.maskcutout.canvas.delete_all_objects()
+        self.mask_image_exists = False
+
     def display_mask(self, mask_image_name): # MVC - controller or view??? putting in view for now
         t = self.cutout_name_r.split('.fit')
         self.mask_image_name=t[0]+'-mask.fits'
-        
-        if not self.auto:
-            if os.path.exists(self.mask_image_name):
-                self.maskcutout.load_file(self.mask_image_name)
-                self.mask_image_exists = True
-                
-            else:
-                # clear mask frame
-                self.maskcutout.fitsimage.clear()
 
-        
-        #self.mask_image = mask_image_name
+        # A mask editor for the previous galaxy may still be open.
+        if self.auto or mask_image_name != self.mask_image_name:
+            return
+        if os.path.exists(self.mask_image_name):
+            self.maskcutout.load_file(self.mask_image_name)
+            self.mask_image_exists = True
+        else:
+            self.clear_mask_panel()
 
 
         
@@ -3163,13 +3165,13 @@ class hacontroller():
                                    
                                    
         print('active galaxy = ',self.igal)
-        # when galaxy is selected from list, trigger
-        # cutout imaages
+        # Arrow-key navigation already updated self.igal before this call.
+        previous_cutout = getattr(self, 'cutout_name_r', None)
         self.get_galaxy_cutout()
+        if self.cutout_name_r != previous_cutout:
+            self.clear_mask_panel()
 
-        # will need to also call new view functions
         self.display_cutouts()
-        #self.display_mask()
 
         # the following two lines are the same as self.clear_cutouts
         # seems odd that this is called here - why are we clearing the cutouts after we displayed the cutouts???
