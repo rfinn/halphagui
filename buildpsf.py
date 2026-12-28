@@ -28,6 +28,7 @@ https://photutils.readthedocs.io/en/stable/epsf.html#build-epsf
 
 '''
 import os
+import subprocess
 import sys
 import numpy as np
 
@@ -59,6 +60,7 @@ class psf_parent_image():
     def __init__(self, image=None, max_good=None, size=25, se_config = 'default.sex.HDI', sepath=None,nstars=100, pixelscale=0.43,oversampling=None,saturate=None):
         self.image_name = image
         self.basename = os.path.basename(self.image_name).split('.fits')[0]
+        self.se_catalog = self.basename + '-psf-cat.fits'
         self.psf_image_name = self.basename+'-psf.fits'        
         self.data, self.header = fits.getdata(self.image_name, header=True)
         self.sat_level = max_good
@@ -90,13 +92,16 @@ class psf_parent_image():
             self.oversampling = oversampling
 
         # make a directory for saving plots
-        if not os.path.exists('plots'):
-            os.mkdir('plots')
+        os.makedirs('plots', exist_ok=True)
     def link_files(self):
         # these are the sextractor files that we need
         # set up symbolic links from sextractor directory to the current working directory        
         for file in self.sextractor_files:
-            os.system('ln -s '+self.sepath+'/'+file+' .')
+            try:
+                os.symlink(os.path.join(self.sepath, file), file)
+            except FileExistsError:
+                # Other workers may have already linked the same configuration.
+                pass
             
     def clean_links(self):
         # clean up symbolic links to sextractor files
@@ -116,38 +121,24 @@ class psf_parent_image():
 
     def runse(self):
         self.link_files()
-        if self.saturate is not None:
-            s = 'sex {} -c {}  -SATUR_LEVEL {}'.format(self.image_name,self.config,self.saturate)
-        else:
-            s = 'sex %s -c %s  -SATUR_LEVEL 40000.0'%(self.image_name,self.config)
-        #print(s)
-        os.system(s)
-        ###################################
-        # Read in Source Extractor catalog
-        ###################################
+        saturation = 40000.0 if self.saturate is None else self.saturate
+        # buildpsf only consumes the catalog. Avoid shared check images in batch runs.
+        command = ['sex', self.image_name, '-c', self.config,
+                   '-SATUR_LEVEL', str(saturation), '-CATALOG_NAME', self.se_catalog,
+                   '-CHECKIMAGE_TYPE', 'NONE']
+        subprocess.run(command, check=True)
 
-        secat = fits.getdata('test_cat.fits',2)
-        ###################################
-        # get median fwhm of image
-        ###################################
-        fwhm = np.median(secat['FWHM_IMAGE'])*self.pixelscale
+        # Estimate the seeing from this image before the second pass.
+        # The second pass overwrites this file, so avoid keeping it memory-mapped.
+        secat = fits.getdata(self.se_catalog, 2, memmap=False)
+        fwhm = np.median(secat['FWHM_IMAGE']) * self.pixelscale
         self.se_fwhm_arcsec = fwhm
-        #############################################################
-        # rerun Source Extractor catalog with updated SEEING_FWHM
-        #############################################################
-        if self.saturate is not None:
-            s = 'sex {} -c {}  -SATUR_LEVEL {} -SEEING_FWHM {:.1f}'.format(self.image_name,self.config,self.saturate,fwhm)
-            print('running: ',s)
-        else:
-            s = 'sex %s -c %s  -SATUR_LEVEL 40000.0 -SEEING_FWHM %s'%(self.image_name,self.config,str(fwhm))
-
-        os.system(s)
-
-        # should update the size to be a multiple of the fwhm
+        seeing = str(fwhm) if self.saturate is None else '{:.1f}'.format(fwhm)
+        subprocess.run(command + ['-SEEING_FWHM', seeing], check=True)
 
     def read_se_table(self):
-        self.secat = fits.getdata('test_cat.fits',2)
-        pass
+        self.secat = fits.getdata(self.se_catalog, 2)
+
     def find_stars(self):
         # select objects with CLASS_STAR > 0.98
         # and FLUX_MAX 
