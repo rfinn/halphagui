@@ -1299,6 +1299,16 @@ class ellipse():
         if self.image2_flag:
             self.flux2 = np.zeros(len(self.apertures_a),'f')
             self.flux2_err = np.zeros(len(self.apertures_a),'f')
+
+        # Measure both bands over the same valid pixels in every aperture.
+        mask = np.isnan(self.image)
+        if self.image2_flag:
+            mask |= np.isnan(self.image2)
+        if self.mask_flag:
+            mask |= self.boolmask
+
+        # Keep Source Extractor's subpixel sampling when no mask was supplied.
+        method = 'exact' if self.mask_flag else 'subpixel'
         self.allellipses = []
         for i in range(len(self.apertures_a)):
             #print('measure phot: ',self.xcenter, self.ycenter,self.apertures_a[i],self.apertures_b[i],self.theta)
@@ -1307,18 +1317,11 @@ class ellipse():
             ap = EllipticalAperture((self.xcenter, self.ycenter),self.apertures_a[i],self.apertures_b[i],self.theta)#,ai,bi,theta) for ai,bi in zip(a,b)]
             self.allellipses.append(ap)
 
-            if self.mask_flag:
-                # check for nans, and add them to the mask
-                nan_mask = self.image == np.nan
-                combined_mask =  self.boolmask | nan_mask
-                self.phot_table1 = aperture_photometry(self.image, ap, mask=combined_mask)
-                if self.image2_flag:
-                    self.phot_table2 = aperture_photometry(self.image2, ap, mask=combined_mask)
-            else:
-                # subpixel is the method used by Source Extractor
-                self.phot_table1 = aperture_photometry(self.image, ap, method = 'subpixel', subpixels=5)
-                if self.image2_flag:
-                    self.phot_table2 = aperture_photometry(self.image2, ap, method = 'subpixel', subpixels=5)
+            self.phot_table1 = aperture_photometry(
+                self.image, ap, mask=mask, method=method, subpixels=5)
+            if self.image2_flag:
+                self.phot_table2 = aperture_photometry(
+                    self.image2, ap, mask=mask, method=method, subpixels=5)
             self.flux1[i] = self.phot_table1['aperture_sum'][0]
             
             # calculate noise
